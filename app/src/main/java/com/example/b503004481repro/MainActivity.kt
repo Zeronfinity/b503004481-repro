@@ -32,7 +32,6 @@ import kotlinx.coroutines.withContext
 class MainActivity : AppCompatActivity() {
 
     private lateinit var previewView: PreviewView
-    private lateinit var switchCameraBtn: Button
     private lateinit var imageCaptureBtn: Button
 
     private var imageCapture: ImageCapture? = null
@@ -44,7 +43,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         previewView = findViewById(R.id.preview_view)
-        switchCameraBtn = findViewById(R.id.switch_camera_btn)
         imageCaptureBtn = findViewById(R.id.image_capture_btn)
 
         if (allPermissionsGranted()) {
@@ -55,30 +53,42 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        switchCameraBtn.setOnClickListener {
-            cameraSelector = if (cameraSelector == CameraSelector.DEFAULT_BACK_CAMERA) {
-                CameraSelector.DEFAULT_FRONT_CAMERA
-            } else {
-                CameraSelector.DEFAULT_BACK_CAMERA
-            }
-            startCamera()
-        }
-
         imageCaptureBtn.setOnClickListener {
-            val capture = imageCapture ?: return@setOnClickListener
             lifecycleScope.launch {
                 try {
-                    Log.d(TAG, "Taking picture...")
-                    val result = capture.takePicture(
-                        cameraSelector = cameraSelector,
+                    val cameraSelectorBack = CameraSelector.DEFAULT_BACK_CAMERA
+                    val cameraSelectorFront = CameraSelector.DEFAULT_FRONT_CAMERA
+                    
+                    Log.d(TAG, "Taking picture back...")
+                    val captureBack = bindCameraUseCases(cameraSelectorBack)
+                    val resultBack = captureBack.takePicture(
+                        cameraSelector = cameraSelectorBack,
                         targetWidth = 1080,
                         targetHeight = 1920,
                         dispatcher = Dispatchers.IO,
-                        preTakePicture = { Log.d(TAG, "preTakePicture") },
-                        postTakePicture = { Log.d(TAG, "postTakePicture") }
+                        preTakePicture = { Log.d(TAG, "preTakePicture Back") },
+                        postTakePicture = { Log.d(TAG, "postTakePicture Back") }
                     )
-                    Toast.makeText(this@MainActivity, "Capture success: ${result.image.width}x${result.image.height}", Toast.LENGTH_SHORT).show()
-                    Log.d(TAG, "Capture success")
+                    Log.d(TAG, "Capture back success: ${resultBack.image.width}x${resultBack.image.height}")
+                    Toast.makeText(this@MainActivity, "First capture succeeded!", Toast.LENGTH_SHORT).show()
+
+                    // open secondary camera
+                    Log.d(TAG, "Opening secondary camera...")
+                    val captureFront = bindCameraUseCases(cameraSelectorFront)
+                    
+                    // capture front
+                    Log.d(TAG, "Taking picture front...")
+                    val resultFront = captureFront.takePicture(
+                        cameraSelector = cameraSelectorFront,
+                        targetWidth = 1080,
+                        targetHeight = 1920,
+                        dispatcher = Dispatchers.IO,
+                        preTakePicture = { Log.d(TAG, "preTakePicture Front") },
+                        postTakePicture = { Log.d(TAG, "postTakePicture Front") }
+                    )
+                    Log.d(TAG, "Capture front success: ${resultFront.image.width}x${resultFront.image.height}")
+                    
+                    Toast.makeText(this@MainActivity, "Both captures succeeded!", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Toast.makeText(this@MainActivity, "Capture failed: ${e.message}", Toast.LENGTH_SHORT).show()
                     Log.e(TAG, "Capture failed", e)
@@ -91,24 +101,36 @@ class MainActivity : AppCompatActivity() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
         cameraProviderFuture.addListener({
             cameraProvider = cameraProviderFuture.get()
-
-            val preview = Preview.Builder()
-                .build()
-                .also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-
-            imageCapture = ImageCapture.Builder().build()
-
             try {
-                cameraProvider?.unbindAll()
-                cameraProvider?.bindToLifecycle(
-                    this, cameraSelector, preview, imageCapture
-                )
-            } catch (exc: Exception) {
-                Log.e(TAG, "Use case binding failed", exc)
+                bindCameraUseCases(cameraSelector)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start camera", e)
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun bindCameraUseCases(selector: CameraSelector): ImageCapture {
+        val provider = cameraProvider ?: throw java.lang.IllegalStateException("Camera initialization failed.")
+
+        val preview = Preview.Builder()
+            .build()
+            .also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
+            }
+
+        val newImageCapture = ImageCapture.Builder().build()
+        imageCapture = newImageCapture
+
+        try {
+            provider.unbindAll()
+            provider.bindToLifecycle(
+                this@MainActivity, selector, preview, newImageCapture
+            )
+            return newImageCapture
+        } catch (exc: Exception) {
+            Log.e(TAG, "Use case binding failed", exc)
+            throw exc
+        }
     }
 
     private fun allPermissionsGranted() = REQUIRED_PERMISSIONS.all {
